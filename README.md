@@ -1,206 +1,112 @@
-# **SunClock: an epigenetic age estimator trained in young individuals**
+# SunClock and SunClock-CP
 
-This repository provides the official model coefficients and an optimized R pipeline to calculate DNA methylation age (DNAm age) and Age Acceleration using the **SunClock** and **SunClock-CP** epigenetic clocks.
+SunClock and SunClock-CP are open, individual-level DNA methylation age estimators trained in 904 healthy THPA adults aged 20–50 years. The repository contains the finalized model coefficients and a base R scoring function.
 
-- **SunClock**: Developed using Whole-Genome Bisulfite Sequencing (WGBS) data.
-- **SunClock-CP**: Tailored for traditional methylation microarrays (Illumina 450K/EPICv1/EPICv2/MSA).
+| Model | Input platform | Model CpGs |
+| --- | --- | ---: |
+| SunClock | Whole-genome bisulfite sequencing (WGBS) | 6,574 |
+| SunClock-CP | Illumina 450K, EPICv1, EPICv2, and MSA arrays | 1,737 |
 
----
+## Quick start
 
-## **System Requirements**
+Clone or download this repository and run the demo from its root with R 4.0 or later.
 
-### **Software Dependencies**
-
-- **R** (version ≥ 4.0.0)
-
-### **Operating Systems**
-
-The software has been tested and verified on:
-
-- **Linux** (Ubuntu 20.04 LTS, 22.04 LTS)
-- **macOS** (Monterey 12, Ventura 13)
-- **Windows** (10, 11) via RStudio or R GU
-
----
-
-## **Installation Guide**
-
-### **Step 1: Clone or Download the Repository**
-
-```bash
+```sh
 git clone https://github.com/HumanPhenomics/SunClock.git
 cd SunClock
+Rscript demo.R
 ```
 
-Alternatively, download the ZIP file from the GitHub repository page and extract it to your working directory.
+`demo_methylation.csv` contains five fully synthetic samples, with CpGs in rows and samples in columns. The values are beta-distributed draws centered around aggregate THPA reference betas, with sample-level shifts and 3–7 simulated missing values per sample.
 
-### **Step 2: Verify Installation**
+```text
+  Sample_ID  DNAmAge Observed_CpG_Count Missing_CpG_Count
+ Synthetic1 23.16331               1734                 3
+ Synthetic2 29.93255               1732                 5
+ Synthetic3 33.37982               1733                 4
+ Synthetic4 41.02029               1730                 7
+ Synthetic5 47.12500               1731                 6
+```
 
-```R
-# Source the main script to verify everything is working
+## Input and parameters
+
+Supply a sample-by-CpG numeric matrix or data frame. Use unique sample IDs as row names and unique CpG identifiers as column names. Beta values range from 0 to 1, with `NA` for missing values. Use `check.names = FALSE` when reading CSV files to preserve the identifiers.
+
+- For SunClock-CP, use the Illumina IDs in the `CpG_name` column of `SunClock-CP_coef.csv`, such as `cg00034076`.
+- For SunClock, use the genomic interval strings in `SunClock_coef.csv`, such as `chr12:21771411:21771412` for hg38. Match `CpG_pos` for hg38 or `CpG_pos_hg19` for hg19. The hg19 column contains 5,625 mappings carried forward from the previous coefficient table. The other 949 model sites count as missing for hg19 input.
+
+| Parameter | Default | Description |
+| --- | --- | --- |
+| `beta_matrix` | Required | Numeric matrix or data frame with samples in rows and CpGs in columns. |
+| `model_type` | `"array"` | Use `"array"` for SunClock-CP or `"WGBS"` for SunClock. |
+| `genome_version` | `"hg38"` | Use `"hg38"` or `"hg19"` for WGBS coordinate matching. Array scoring uses probe IDs. |
+| `coef_dir` | `"."` | Repository root or another directory containing the coefficient CSVs and the `reference/` subdirectory. |
+| `compute_accel` | `FALSE` | Set to `TRUE` to fit age acceleration within the submitted cohort. |
+| `pheno_df` | `NULL` | Optional metadata data frame with unique `Sample_ID` values matching the input row names. Age acceleration requires an `Age` column containing chronological ages in years. |
+| `impute` | `"reference"` | Missing-CpG strategy. Options are `"reference"`, `"cohort"`, and `"zero"`. The WGBS default uses zero. |
+
+## Missing-CpG handling
+
+Both absent CpG columns and `NA` cells count as missing. The score is the stored intercept plus the weighted sum of the observed and filled beta values.
+
+| `impute` | SunClock-CP | SunClock (WGBS) |
+| --- | --- | --- |
+| `"reference"` | Fills each missing beta with the per-site mean from the THPA 20–60-year reference cohort. A sample's prediction is independent of other submitted samples. | Uses zero. Explicitly requesting `"reference"` issues a warning. |
+| `"cohort"` | Uses the mean of observed values at each site in the submitted cohort. Sites with no observations use the THPA reference mean. | Uses the mean of observed values at each site in the submitted cohort. Sites with no observations use zero. |
+| `"zero"` | Fills missing betas with zero. | Fills missing betas with zero. |
+
+The array reference table is [THPA_reference_beta_SunClock-CP.tsv](reference/THPA_reference_beta_SunClock-CP.tsv). If the table is missing, array `"reference"` and `"cohort"` modes issue a warning and use zero as the fallback. With the reference table available, these two modes return `NA` for samples with zero observed model CpGs.
+
+## R examples
+
+Run these examples in order from the repository root.
+
+### SunClock-CP array prediction
+
+```r
 source("SunClock_script.R")
-# If no error messages appear, installation is successful
+array_betas <- t(read.csv("demo_methylation.csv", row.names = 1, check.names = FALSE))
+predict_epigenetic_age(array_betas, model_type = "array")
 ```
 
----
+### SunClock WGBS prediction
 
-## **Instructions for Use**
+This example uses two synthetic measurements to demonstrate hg38 coordinate matching. Supply your WGBS beta matrix for sample scoring.
 
-### **1. Prepare Your Input Data**
+```r
+wgbs_coefs <- read.csv("SunClock_coef.csv")
+hg38_ids <- head(wgbs_coefs$CpG_pos[wgbs_coefs$CpG_pos != "(Intercept)"], 2)
+wgbs_betas <- matrix(c(0.42, 0.76), nrow = 1,
+                     dimnames = list("SyntheticWGBS", hg38_ids))
+predict_epigenetic_age(wgbs_betas, model_type = "WGBS", genome_version = "hg38")
+```
 
-**Methylation Beta Matrix (`beta_matrix`)**
+### Age acceleration with sample metadata
 
-- A numeric matrix or data frame of DNA methylation beta values (ranging from 0 to 1).
-- **Rows**: Sample IDs (set as `rownames`).
-- **Columns**: CpG site identifiers:
-    - For `model_type = "array"`: Column names must match Illumina probe IDs (e.g., `cg00034076`). Compatible with Illumina 450K, EPICv1, EPICv2, and MSA platforms.
-    - For `model_type = "WGBS"`: Column names must match genomic coordinates (e.g., `chr12:21771411:21771412`).
-
-> ⚠️ **Important Note on Data Preprocessing**
-> 
-> 
-> This pipeline handles missing or `NA` features by assigning them a value of `0` (meaning they contribute nothing to the cumulative score). To prevent severe underestimation of epigenetic age due to high data missingness, it is **strongly recommended** that users perform proper baseline imputation (e.g., KNN or median imputation) on their beta matrix prior to running this script.
-> 
-
-**Phenotype Metadata (`pheno_df`)**
-
-*(Optional, only required if computing Age Acceleration)*
-
-- A data frame **must** contain the following two columns:
-    - `Sample_ID`: Character string matching the `rownames` of your `beta_matrix`.
-    - `Age`: Numeric values representing the chronological age.
-- *Note*: Any additional clinical or biological columns (e.g., `Sex`, `Group`, `Cell_Types`) will be automatically preserved and aligned in the final output.
-
-### **2. Run the Prediction**
-
-The core function `predict_epigenetic_age()` accepts the following parameters:
-
-**Function Parameters**
-
-| **Parameter** | **Type** | **Required/Optional** | **Description** |
-| --- | --- | --- | --- |
-| `beta_matrix` | Numeric matrix/data.frame | **Required** | DNA methylation beta values (0-1). **Rows** = samples, **Columns** = CpG probes. Row names must be sample IDs. |
-| `model_type` | Character | Optional (default: `"array"`) | Clock model to use: •  `"array"` •  `"WGBS"` |
-| `genome_version` | Character | Optional (default: `"hg38"`) | Genome build for WGBS model only. Options: `"hg38"` or `"hg19"`. Ignored for array model. |
-| `coef_dir` | Character | Optional (default: `"."`) | Directory path containing coefficient CSV files (`SunClock_coef.csv` or `SunClock-CP_coef.csv`). |
-| `compute_accel` | Logical | Optional (default: `FALSE`) | If `TRUE`, calculates age acceleration (residual from regressing DNAm age on chronological age). |
-| `pheno_df` | Data.frame | **Required if `compute_accel = TRUE`** | Sample metadata. Must contain columns: • `Sample_ID` - matches `rownames(beta_matrix)` • `Age` - chronological age in years*Additional columns are preserved in output.* |
-
-**Example 1: Basic DNAm Age Prediction (Array model, SunClock-CP)**
-
-```R
-source("SunClock_script.R")
-final_output <- predict_epigenetic_age(
-  beta_matrix = my_betas,
-  model_type  = "array"
+```r
+pheno <- data.frame(
+  Sample_ID = rownames(array_betas),
+  Age = c(24, 29, 35, 40, 46),
+  Group = c("A", "A", "B", "B", "B")
 )
+predict_epigenetic_age(array_betas, compute_accel = TRUE, pheno_df = pheno)
 ```
 
-**Example 2: WGBS Prediction with hg19 Coordinates**
+## Output
 
-```R
-final_output <- predict_epigenetic_age(
-  beta_matrix    = my_betas,
-  model_type     = "WGBS",
-  genome_version = "hg19"
-)
-```
-
-**Example 3: Full Pipeline with Age Acceleration and Metadata**
-
-```R
-final_output <- predict_epigenetic_age(
-  beta_matrix    = my_betas,
-  model_type     = "WGBS",
-  genome_version = "hg38",
-  coef_dir       = ".",
-  compute_accel  = TRUE,
-  pheno_df       = my_pheno
-)
-```
-
-### **3. Interpreting Results**
-
-The `final_output` data frame contains:
-
-| **Column** | **Description** |
+| Column | Description |
 | --- | --- |
-| `Sample_ID` | Sample identifier |
-| `DNAmAge` | Predicted epigenetic age in years |
-| `DNAm_age_accel` | Age acceleration (residual from regressing DNAmAge on chronological age) |
-| `Missing_CpG_Count` | Missing clock CpGs for each sample |
-| *(other columns)* | All additional columns from your `pheno_df` |
+| `Sample_ID` | Input sample identifier, in input row order. |
+| `DNAmAge` | Predicted DNA methylation age in years. |
+| `DNAm_age_accel` | Residual in years from regressing predicted age on chronological age in the submitted cohort. Returned when `compute_accel = TRUE`. Requires at least three scored samples and at least two distinct chronological ages. |
+| `Observed_CpG_Count` | Number of model CpGs measured for the sample before imputation. |
+| `Missing_CpG_Count` | Number of absent or missing model CpGs for the sample before imputation. |
+| Phenotype columns | Additional columns from `pheno_df`, aligned by `Sample_ID`. |
 
----
+## Contact
 
-## **Demo**
+Yuxin Sun ([sunyuxin2022@sinh.ac.cn](mailto:sunyuxin2022@sinh.ac.cn))
 
-### **Demo Data**
+## License
 
-The repository includes a simulated methylation beta matrix (`demo_methylation.csv`) with simulating Illumina array data of 4 samples.
-
-### **Run the Demo**
-
-```R
-# Source the pipeline function
-source("SunClock_script.R")
-
-# Load the demo methylation data
-demo_methylation_data <- read.csv("demo_methylation.csv", row.names = 1)
-head(demo_methylation_data)
-
-# Prepare data: transpose so rows = samples, columns = CpG probes
-my_betas <- t(demo_methylation_data)
-
-# Prepare phenotype data (requires Sample_ID and Age columns)
-my_pheno <- data.frame(
-  Sample_ID = c("Sample1", "Sample2", "Sample3"),
-  Age = c(35, 36, 37)
-)
-
-# Run SunClock-CP (array version) on demo data with age acceleration
-final_output <- predict_epigenetic_age(
-  beta_matrix    = my_betas,
-  model_type     = "array",
-  coef_dir       = ".",
-  compute_accel  = TRUE,
-  pheno_df       = my_pheno
-)
-
-# View results
-print(final_output)
-```
-
-### **Expected Output**
-
-```
-  Sample_ID Age DNAm_age DNAm_age_accel Missing_CpG_Count
-1   Sample1  35 34.26206      0.2993821                89
-2   Sample2  36 36.23559     -0.5987642                89
-3   Sample3  37 40.00541      0.2993821                89
-```
-
-### **Expected Run Time for Demo**
-
-**Less than 10 seconds** on a standard desktop computer (8GB RAM, Intel Core i5 or equivalent).
-
----
-
-## **Citation**
-
----
-
-## **Contact**
-
-For questions or issues, please open a GitHub issue or contact:
-
-- Yuxin Sun: sunyuxin2022@sinh.ac.cn
-
----
-
-## **License**
-
-This project is licensed under the MIT License - see the LICENSE file for details.
-
-
-
+Released under the [MIT License](LICENSE).
